@@ -32,7 +32,7 @@ from .services.booking_status import auto_update_booking_statuses
 
 from .models import (
     Business, CourseType, Personnel, Booking, TrainingLocation,
-    BookingDay, DelegateRegister, CourseCompetency,
+    BookingDay, Delegate, DelegateRegister, CourseCompetency,
     Exam, ExamQuestion, ExamAttempt, ExamAttemptAnswer, CompetencyAssessment,
     FeedbackResponse, CertificateNameChange, Invoice, InvoiceItem, MetaSetting,
     LogoOverride,
@@ -2083,66 +2083,146 @@ def admin_personnel_list(request):
 
 @admin_required
 def admin_delegate_search(request):
+    from .services.delegates import delegate_name_key
+
     query = (request.GET.get("q") or "").strip()
-
-    # Base queryset: all registers, with related booking info preloaded
-    qs = (
-        DelegateRegister.objects
-        .select_related(
-            "booking_day",
-            "booking_day__booking",
-            "booking_day__booking__course_type",
-            "booking_day__booking__business",
-            "booking_day__booking__training_location",
-        )
+    visible_ids = filter_delegate_registers_visible_to_admin(
+        request.user,
+        DelegateRegister.objects.exclude(delegate__isnull=True),
+    ).values("delegate_id")
+    latest_employer = Subquery(
+        DelegateRegister.objects.filter(delegate_id=OuterRef("pk"))
+        .order_by("-booking_day__date", "-pk")
+        .values("booking_day__booking__business__name")[:1]
     )
-
-    # Apply text search if user typed something
+    qs = (
+        Delegate.objects.filter(merged_into__isnull=True, pk__in=visible_ids)
+        .select_related("business")
+        .annotate(latest_employer=latest_employer)
+        .order_by("name", "date_of_birth", "id")
+    )
     if query:
         qs = qs.filter(
-            Q(name__icontains=query) |
-            Q(job_title__icontains=query) |
-            Q(employee_id__icontains=query) |
-            Q(notes__icontains=query)
+            Q(name__icontains=query)
+            | Q(public_id__icontains=query)
+            | Q(business__name__icontains=query)
         )
 
-    qs = filter_delegate_registers_visible_to_admin(request.user, qs)
-
-    # Order so earlier days for a course come first
-    qs = qs.order_by(
-        "name",
-        "date_of_birth",
-        "booking_day__booking__course_reference",
-        "booking_day__date",
-    )
-
-    # --- De-duplicate: one row per (delegate, course) ---
-    dedup = {}
-    for reg in qs:
-        key = (
-            (reg.name or "").strip().lower(),
-            reg.date_of_birth,
-            reg.booking_day.booking_id,
+    results = list(qs)
+    for person in results:
+        person.employer_label = person.latest_employer or (
+            person.business.name if person.business_id else "—"
         )
-        # keep the first (earliest date) we see for that delegate+course
-        if key not in dedup:
-            dedup[key] = reg
-
-    results = list(dedup.values())
-
-    # Sort final list by booking date DESC then name
-    results.sort(
-        key=lambda r: (r.booking_day.date, (r.name or "").lower()),
-        reverse=True,
-    )
+    groups = {}
+    for person in results:
+        groups.setdefault((delegate_name_key(person.name), person.date_of_birth), []).append(person)
+    for group in groups.values():
+        employers = {person.business_id for person in group}
+        if len(group) > 1 and len(employers) > 1:
+            for person in group:
+                person.possible_match = True
 
     return render(
         request,
         "admin/delegate_search.html",
         {
-            "title": "Delegate search",
+            "title": "Delegates",
             "query": query,
             "results": results,
+        },
+    )
+
+
+@admin_required
+def admin_delegate_detail(request, pk):
+    from .services.delegates import latest_employer, merge_delegates, people_with_same_name_and_dob
+
+    delegate = get_object_or_404(
+        Delegate.objects.select_related("business"),
+        pk=pk,
+        merged_into__isnull=True,
+    )
+    if request.method == "POST" and request.POST.get("action") == "merge":
+        other = get_object_or_404(
+            Delegate.objects.filter(merged_into__isnull=True),
+            pk=request.POST.get("other_id"),
+        )
+        if other.pk == delegate.pk:
+            messages.error(request, "Choose a different delegate to merge.")
+        else:
+            merge_delegates(
+                keep=delegate,
+                absorb=other,
+                user=request.user,
+                reason="Merged by admin.",
+            )
+            messages.success(
+                request,
+                f"{other.name} ({other.public_id}) has been merged into this record.",
+            )
+        return redirect("admin_delegate_detail", pk=delegate.pk)
+
+    registers = filter_delegate_registers_visible_to_admin(
+        request.user,
+        DelegateRegister.objects.filter(delegate=delegate).select_related(
+            "booking_day__booking__course_type",
+            "booking_day__booking__business",
+            "instructor",
+        ),
+    ).order_by("booking_day__date", "booking_day__booking__course_reference")
+
+    courses = []
+    seen = {}
+    for reg in registers:
+        booking = reg.booking_day.booking
+        row = seen.get(booking.pk)
+        if row is None:
+            row = {
+                "booking": booking,
+                "date": reg.booking_day.date,
+                "outcome": reg.get_outcome_display(),
+                "job_title": reg.job_title,
+                "employee_id": reg.employee_id,
+                "employer": booking.business.name if booking.business_id else "—",
+            }
+            seen[booking.pk] = row
+            courses.append(row)
+            continue
+        if reg.booking_day.date >= row["date"]:
+            row["date"] = reg.booking_day.date
+            row["outcome"] = reg.get_outcome_display()
+            row["job_title"] = reg.job_title
+            row["employee_id"] = reg.employee_id
+            row["employer"] = booking.business.name if booking.business_id else "—"
+
+    employer = latest_employer(delegate)
+    employer_ids = {row["booking"].business_id for row in courses}
+    suggested = people_with_same_name_and_dob(delegate)
+    suggested_ids = {person.pk for person in suggested}
+    find = (request.GET.get("find") or "").strip()
+    found = []
+    if find:
+        found = list(
+            Delegate.objects.filter(merged_into__isnull=True)
+            .exclude(pk=delegate.pk)
+            .exclude(pk__in=suggested_ids)
+            .select_related("business")
+            .filter(Q(name__icontains=find) | Q(public_id__icontains=find))
+            .order_by("name", "date_of_birth")[:30]
+        )
+
+    return render(
+        request,
+        "admin/delegate_detail.html",
+        {
+            "title": delegate.name,
+            "delegate": delegate,
+            "courses": courses,
+            "employer": employer,
+            "several_employers": len(employer_ids) > 1,
+            "suggested": suggested,
+            "find": find,
+            "found": found,
         },
     )
 

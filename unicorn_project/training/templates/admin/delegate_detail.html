@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}{{ delegate.name }}{% endblock %}
+
+{% block content %}
+<p class="mb-2">
+  <a href="{% url 'admin_delegate_search' %}">Delegates</a>
+</p>
+<h1 class="mb-1">{{ delegate.name }}</h1>
+<p class="text-muted mb-2">
+  {{ delegate.public_id }}
+  · {{ delegate.date_of_birth|date:"d/m/Y" }}
+  · {% if several_employers %}Latest employer{% else %}Employer{% endif %}:
+  {{ employer.name|default:"—" }}
+</p>
+<p class="mb-4">
+  Courses are combined when the name, date of birth and employer match.
+  Merge two records below when you are sure they are the same person.
+</p>
+
+{% if courses %}
+<p class="text-muted">{{ courses|length }} course{{ courses|length|pluralize }}.</p>
+<div class="table-responsive mb-4">
+  <table class="table table-hover align-middle">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Course</th>
+        <th>Reference</th>
+        <th>Employer</th>
+        <th>Outcome</th>
+        <th>Job title</th>
+        <th>Employee ID</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in courses %}
+      <tr>
+        <td>{{ row.date|date:"d/m/Y" }}</td>
+        <td>{{ row.booking.course_type.name }}</td>
+        <td>{{ row.booking.course_reference }}</td>
+        <td>{{ row.employer }}</td>
+        <td>{{ row.outcome }}</td>
+        <td>{{ row.job_title }}</td>
+        <td>{{ row.employee_id|default:"—" }}</td>
+        <td class="text-end">
+          <a class="btn btn-sm btn-outline-secondary" href="{% url 'admin_booking_edit' row.booking.id %}?tab=assessments">Open booking</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p>No courses are linked to this record.</p>
+{% endif %}
+
+<h2 class="h5">Merge another delegate into this record</h2>
+<p class="text-muted">
+  The other record is removed from the list and its courses are shown here.
+</p>
+
+{% if suggested %}
+  <h3 class="h6">Same name and date of birth</h3>
+  <div class="table-responsive mb-3">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th>Delegate ID</th>
+          <th>Name</th>
+          <th>Date of birth</th>
+          <th>Employer</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for other in suggested %}
+        <tr>
+          <td>{{ other.public_id }}</td>
+          <td>{{ other.name }}</td>
+          <td>{{ other.date_of_birth|date:"d/m/Y" }}</td>
+          <td>{{ other.business.name|default:"—" }}</td>
+          <td class="text-end">
+            <form method="post" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="merge">
+              <input type="hidden" name="other_id" value="{{ other.pk }}">
+              <button type="submit" class="btn btn-sm btn-primary"
+                      data-confirm="Merge {{ other.public_id }} {{ other.name }} ({{ other.business.name|default:'no employer' }}) into this record? Their courses will be listed here."
+                      data-confirm-label="Merge"
+                      data-confirm-danger="0"
+                      data-confirm-title="Merge delegates">
+                Merge into this record
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
+<form method="get" class="row g-2 align-items-end mb-3">
+  <div class="col-sm-6">
+    <label class="form-label" for="find-delegate">Find a delegate</label>
+    <input id="find-delegate" class="form-control" type="search" name="find" value="{{ find }}" placeholder="Name or delegate ID">
+  </div>
+  <div class="col-auto">
+    <button class="btn btn-outline-primary" type="submit">Find</button>
+  </div>
+</form>
+
+{% if find %}
+  {% if found %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th>Delegate ID</th>
+          <th>Name</th>
+          <th>Date of birth</th>
+          <th>Employer</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for other in found %}
+        <tr>
+          <td>{{ other.public_id }}</td>
+          <td>{{ other.name }}</td>
+          <td>{{ other.date_of_birth|date:"d/m/Y" }}</td>
+          <td>{{ other.business.name|default:"—" }}</td>
+          <td class="text-end">
+            <form method="post" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="merge">
+              <input type="hidden" name="other_id" value="{{ other.pk }}">
+              <button type="submit" class="btn btn-sm btn-primary"
+                      data-confirm="Merge {{ other.public_id }} {{ other.name }} into this record? Their courses will be listed here."
+                      data-confirm-label="Merge"
+                      data-confirm-danger="0"
+                      data-confirm-title="Merge delegates">
+                Merge into this record
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No other delegates found for "<strong>{{ find }}</strong>".</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

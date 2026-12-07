@@ -134,9 +134,9 @@
                 </ul>
             </details>
 
-            <a class="leaf {% if request.resolver_match.url_name == 'admin_delegate_search' %}active{% endif %}"
+            <a class="leaf {% if request.resolver_match.url_name == 'admin_delegate_search' or request.resolver_match.url_name == 'admin_delegate_detail' %}active{% endif %}"
                href="{% url 'admin_delegate_search' %}">
-               <i class="bi bi-search"></i> Delegate search
+               <i class="bi bi-people"></i> Delegates
             </a>
 
             <a class="leaf {% if request.resolver_match.url_name == 'admin_inbox_list' %}active{% endif %}"

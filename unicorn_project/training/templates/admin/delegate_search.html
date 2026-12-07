@@ -1,21 +1,21 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Delegate search{% endblock %}
+{% block title %}Delegates{% endblock %}
 
 {% block content %}
-<h1 class="mb-3">Delegate search</h1>
+<h1 class="mb-3">Delegates</h1>
 <p class="text-muted">
-  Use the filters in the header row to find delegates.
+  One row per person. The employer is taken from their most recent course.
 </p>
 
 {% if results %}
   <p class="text-muted">
     {% if query %}
-      Found {{ results|length }} result{{ results|length|pluralize }} for
+      Found {{ results|length }} delegate{{ results|length|pluralize }} for
       "<strong>{{ query }}</strong>".
     {% else %}
-      Showing {{ results|length }} delegate{{ results|length|pluralize }} (all courses).
+      Showing {{ results|length }} delegate{{ results|length|pluralize }}.
     {% endif %}
   </p>
   <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
@@ -34,104 +34,40 @@
       <tr>
         <th>Name</th>
         <th>Date of birth</th>
-        <th>Job title</th>
-        <th>Booking date</th>
-        <th>Course</th>
-        <th>Course ref</th>
-        <th>Business</th>
-        <th>View booking</th>
+        <th>Delegate ID</th>
+        <th>Employer</th>
       </tr>
       <tr class="table-light">
         <th>
-          <input
-            type="search"
-            class="form-control form-control-sm column-filter"
-            data-col="0"
-            placeholder="Filter name"
-          >
+          <input type="search" class="form-control form-control-sm column-filter" data-col="0" placeholder="Filter name">
         </th>
-
         <th>
           <div class="input-group input-group-sm">
-            <input
-              type="date"
-              class="form-control column-filter"
-              data-col="1"
-            >
+            <input type="date" class="form-control column-filter" data-col="1">
             <button class="btn btn-outline-secondary clear-date" data-col="1" type="button">&times;</button>
           </div>
         </th>
-
         <th>
-          <input
-            type="search"
-            class="form-control form-control-sm column-filter"
-            data-col="2"
-            placeholder="Filter job"
-          >
+          <input type="search" class="form-control form-control-sm column-filter" data-col="2" placeholder="Filter ID">
         </th>
-
         <th>
-          <div class="input-group input-group-sm">
-            <input
-              type="date"
-              class="form-control column-filter"
-              data-col="3"
-            >
-            <button class="btn btn-outline-secondary clear-date" data-col="3" type="button">&times;</button>
-          </div>
+          <input type="search" class="form-control form-control-sm column-filter" data-col="3" placeholder="Filter employer">
         </th>
-
-        <th>
-          <input
-            type="search"
-            class="form-control form-control-sm column-filter"
-            data-col="4"
-            placeholder="Filter course"
-          >
-        </th>
-
-        <th>
-          <input
-            type="search"
-            class="form-control form-control-sm column-filter"
-            data-col="5"
-            placeholder="Filter ref"
-          >
-        </th>
-
-        <th>
-          <input
-            type="search"
-            class="form-control form-control-sm column-filter"
-            data-col="6"
-            placeholder="Filter business"
-          >
-        </th>
-
-        <th></th>  <!-- no filter for action column -->
       </tr>
     </thead>
     <tbody>
       {% for d in results %}
-        {% with booking=d.booking_day.booking %}
-        <tr data-href="{% url 'admin_booking_edit' booking.id %}?tab=assessments">
-          <td>{{ d.name }}</td>
-          <td>{{ d.date_of_birth|date:"d/m/Y" }}</td>
-          <td>{{ d.job_title }}</td>
-          <td>{{ d.booking_day.date|date:"d/m/Y" }}</td>
-          <td>{{ booking.course_type.name }}</td>
-          <td>{{ booking.course_reference }}</td>
-          <td>{{ booking.business.name }}</td>
+        <tr data-href="{% url 'admin_delegate_detail' d.pk %}">
           <td>
-            <a href="{% url 'admin_booking_edit' booking.id %}?tab=assessments"
-               class="btn btn-sm btn-outline-secondary"
-               onclick="event.stopPropagation();">
-              Open booking
-            </a>
+            <a href="{% url 'admin_delegate_detail' d.pk %}" onclick="event.stopPropagation();">{{ d.name }}</a>
+            {% if d.possible_match %}
+              <span class="badge text-bg-warning ms-1">Possible match</span>
+            {% endif %}
           </td>
+          <td>{{ d.date_of_birth|date:"d/m/Y" }}</td>
+          <td>{{ d.public_id }}</td>
+          <td>{{ d.employer_label }}</td>
         </tr>
-        {% endwith %}
       {% endfor %}
     </tbody>
   </table>
@@ -150,13 +86,10 @@
     const table = document.querySelector('.delegate-table');
     if (!table) return;
 
-    // --- Make rows clickable ---
     table.querySelectorAll('tbody tr').forEach(function (row) {
       row.addEventListener('click', function () {
         const href = row.getAttribute('data-href');
-        if (href) {
-          window.location.href = href;
-        }
+        if (href) window.location.href = href;
       });
     });
 
@@ -164,11 +97,11 @@
     const sameNameBox = document.getElementById('same-name-only');
 
     function nameKey(row) {
-      return (row.cells[0]?.innerText || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const text = row.cells[0]?.innerText || '';
+      return text.replace(/possible match/ig, '').trim().toLowerCase().replace(/\s+/g, ' ');
     }
 
     function normaliseDate(str) {
-      // Converts dd/mm/yyyy → yyyy-mm-dd for matching
       const parts = str.split('/');
       if (parts.length === 3) {
         return `${parts[2]}-${parts[1]}-${parts[0]}`;
@@ -207,27 +140,17 @@
       let visibleIndex = 0;
       rows.forEach(function (row) {
         let visible = true;
-
         filters.forEach(function (input) {
           const colIndex = parseInt(input.getAttribute('data-col'), 10);
           const val = input.value.trim().toLowerCase();
           if (!val) return;
-
           let cellText = (row.cells[colIndex]?.innerText || '').toLowerCase();
-
-          if (input.type === "date") {
-            cellText = normaliseDate(cellText);
-          }
-
-          if (!cellText.includes(val)) {
-            visible = false;
-          }
+          if (input.type === 'date') cellText = normaliseDate(cellText);
+          if (!cellText.includes(val)) visible = false;
         });
-
         if (visible && sameNameBox && sameNameBox.checked && !sharedNames.has(nameKey(row))) {
           visible = false;
         }
-
         if (visible) {
           row.style.display = '';
           row.classList.toggle('table-alt-row', visibleIndex % 2 === 1);
@@ -239,36 +162,27 @@
       });
     }
 
-    // Initial stripes
     applyFilters();
-
-    // Re-filter on any input change
     filters.forEach(function (input) {
       input.addEventListener('input', applyFilters);
     });
+    if (sameNameBox) sameNameBox.addEventListener('change', applyFilters);
 
-    if (sameNameBox) {
-      sameNameBox.addEventListener('change', applyFilters);
-    }
-
-    // --- Clear all filters button ---
     const clearAllBtn = document.getElementById('clear-all-filters');
     if (clearAllBtn) {
       clearAllBtn.addEventListener('click', function () {
-        filters.forEach(function (input) {
-          input.value = "";
-        });
+        filters.forEach(function (input) { input.value = ''; });
+        if (sameNameBox) sameNameBox.checked = false;
         applyFilters();
       });
     }
 
-    // --- Per-date clear buttons ---
     document.querySelectorAll('.clear-date').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const col = this.getAttribute('data-col');
         const input = document.querySelector(`.column-filter[data-col="${col}"]`);
         if (input) {
-          input.value = "";
+          input.value = '';
           input.dispatchEvent(new Event('input'));
         }
       });
@@ -276,18 +190,10 @@
   });
 </script>
 
-
 <style>
-  .delegate-table tbody tr {
-    cursor: pointer;
-  }
-
-  /* our own zebra stripe for visible rows */
+  .delegate-table tbody tr { cursor: pointer; }
   .delegate-table tbody tr.table-alt-row > * {
-    background-color: #f8f9fa !important;  /* light grey stripe on cells */
+    background-color: #f8f9fa !important;
   }
 </style>
-
-
-
 {% endblock %}

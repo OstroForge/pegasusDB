@@ -39,6 +39,10 @@
 </div>
 {% endif %}
 
+{% if employer_checks %}
+  {% include "instructor/_employer_match_alert.html" %}
+{% endif %}
+
 <div id="registers-refresh-indicator" class="text-end small text-muted mb-1">Waiting for first refresh…</div>
 
 <div class="table-responsive mb-3">
@@ -369,4 +373,7 @@
     outline-offset: -2px;
   }
 </style>
+{% if employer_checks %}
+  {% include "instructor/_employer_match_modal.html" %}
+{% endif %}
 {% endblock %}

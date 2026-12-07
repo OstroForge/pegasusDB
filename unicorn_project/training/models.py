@@ -962,6 +962,68 @@ class CourseOutcome(models.TextChoices):
     FAIL    = "fail",    "Fail"
     DNF     = "dnf",     "Did not finish"
 
+class Delegate(models.Model):
+    """
+    One person at one employer.
+    Course rows link here when the name, date of birth and employer all match.
+    """
+    PUBLIC_ID_PREFIX = "UNI-"
+
+    id = models.AutoField(primary_key=True)
+    public_id = models.CharField(max_length=16, unique=True, null=True, blank=True, db_index=True)
+    name = models.CharField(max_length=100)
+    date_of_birth = models.DateField()
+    business = models.ForeignKey(
+        Business,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="delegates",
+    )
+    needs_review = models.BooleanField(default=False)
+    merged_into = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="merged_from",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        indexes = [
+            models.Index(fields=["name", "date_of_birth"], name="delegate_name_dob_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.public_id or 'UNI-??????'} {self.name}"
+
+    @classmethod
+    def format_public_id(cls, pk: int) -> str:
+        return f"{cls.PUBLIC_ID_PREFIX}{int(pk):06d}"
+
+    def save(self, *args, **kwargs):
+        if self.name:
+            from .utils.names import title_case_person_name
+
+            self.name = title_case_person_name(self.name)
+        super().save(*args, **kwargs)
+        if not self.public_id and self.pk:
+            self.public_id = self.format_public_id(self.pk)
+            super().save(update_fields=["public_id"])
+
+    @property
+    def canonical(self):
+        seen = set()
+        current = self
+        while current.merged_into_id and current.pk not in seen:
+            seen.add(current.pk)
+            current = current.merged_into
+        return current
+
+
 class DelegateRegister(models.Model):
     class HealthStatus(models.TextChoices):
         FIT            = "fit", "I am fit to take part in all the mental and physical aspects of today's course."
@@ -989,6 +1051,13 @@ class DelegateRegister(models.Model):
     )
     notes = models.TextField(blank=True)
     booking_day = models.ForeignKey("BookingDay", on_delete=models.PROTECT, related_name="registers")
+    delegate = models.ForeignKey(
+        "Delegate",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="registers",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     certificate_name = models.CharField(
         max_length=255,
@@ -1009,6 +1078,10 @@ class DelegateRegister(models.Model):
             from .utils.names import title_case_person_name
 
             self.name = title_case_person_name(self.name)
+        if self.booking_day_id and self.name and self.date_of_birth:
+            from .services.delegates import delegate_for_register
+
+            self.delegate = delegate_for_register(self)
         super().save(*args, **kwargs)
 
     class Meta:
@@ -1024,6 +1097,56 @@ class DelegateRegister(models.Model):
             self.HealthStatus.WILL_DISCUSS: "",  # we'll style inline orange
             self.HealthStatus.NOT_FIT: "bg-danger",
         }.get(self.health_status, "bg-secondary")
+
+
+class DelegateIdentityEvent(models.Model):
+    """Audit log for linking and merging people."""
+
+    class Action(models.TextChoices):
+        CREATED = "created", "Created"
+        LINKED = "linked", "Linked"
+        CREATED_DESPITE_MATCH = "created_despite_match", "Created despite match"
+        MERGED = "merged", "Merged"
+        SPLIT = "split", "Split"
+        CANONICAL_UPDATED = "canonical_updated", "Canonical details updated"
+
+    delegate = models.ForeignKey(
+        Delegate,
+        on_delete=models.CASCADE,
+        related_name="identity_events",
+    )
+    other_delegate = models.ForeignKey(
+        Delegate,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="identity_events_as_other",
+    )
+    register = models.ForeignKey(
+        DelegateRegister,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="identity_events",
+    )
+    action = models.CharField(max_length=32, choices=Action.choices)
+    reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="delegate_identity_events",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    details = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action} {self.delegate_id} ({self.created_at:%Y-%m-%d})"
+
 
 class CertificateNameChange(models.Model):
     """

@@ -490,6 +490,12 @@
   <div class="tab-pane fade booking-pane booking-pane--days{% if active_tab == 'days' %} show active{% endif %}" id="days-pane" role="tabpanel" aria-labelledby="days-tab" tabindex="0">
     <div id="days-refresh-indicator" class="text-end small text-muted mb-1">Waiting for first refresh…</div>
 
+    <div id="employer-match-alert">
+      {% if employer_checks %}
+        {% include "instructor/_employer_match_alert.html" %}
+      {% endif %}
+    </div>
+
     <form method="post" class="mb-3">
       {% csrf_token %}
       <input type="hidden" name="action" value="update_day_times">
@@ -694,7 +700,7 @@
     function isUserInteracting() {
       var ae = document.activeElement;
       if (!ae || !daysPane.contains(ae)) return false;
-      return /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+      return /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(ae.tagName);
     }
 
     async function refreshDays() {
@@ -732,6 +738,12 @@
         var freshHTML = freshTbody.innerHTML.trim();
         if (currTbody.innerHTML.trim() !== freshHTML) {
           currTbody.innerHTML = freshHTML;
+        }
+
+        var freshAlert = freshPane.querySelector('#employer-match-alert');
+        var currAlert = daysPane.querySelector('#employer-match-alert');
+        if (freshAlert && currAlert && currAlert.innerHTML.trim() !== freshAlert.innerHTML.trim()) {
+          currAlert.innerHTML = freshAlert.innerHTML;
         }
 
         var freshPanel = freshPane.querySelector('#selected-day-register-panel');
@@ -1943,4 +1955,7 @@ document.addEventListener('DOMContentLoaded', function () {
 }
 </style>
 
+{% if employer_checks %}
+  {% include "instructor/_employer_match_modal.html" %}
+{% endif %}
 {% endblock %}

@@ -2859,6 +2859,15 @@ def instructor_booking_detail(request, pk):
         ctx["previous_day"] = None
         ctx["can_copy_selected"] = False
 
+    from .services.delegates import pending_employer_checks
+
+    course_registers = (
+        DelegateRegister.objects.filter(booking_day__booking=booking)
+        .select_related("delegate", "booking_day__booking__business")
+    )
+    ctx["employer_checks"] = pending_employer_checks(course_registers)
+    ctx["match_next"] = request.get_full_path()
+
     # For Quick test links (dummy bookings always; all bookings when DEBUG)
     from .utils.quick_test_links import attach_quick_test_links_context
     attach_quick_test_links_context(ctx, booking, days=days)
@@ -3335,7 +3344,12 @@ def instructor_day_registers(request, pk: int):
             "health_title": title,
         })
     from .services.prior_completion import annotate_registers_prior_pass
+    from .services.delegates import pending_employer_checks
     annotate_registers_prior_pass(day.booking, rows)
+    match_registers = (
+        DelegateRegister.objects.filter(booking_day=day)
+        .select_related("delegate", "booking_day__booking__business")
+    )
 
     return render(request, "instructor/day_registers.html", {
         "title": f"Registers — {day.booking.course_type.name} — {date_format(day.date, 'j M Y')}",
@@ -3349,6 +3363,8 @@ def instructor_day_registers(request, pk: int):
             ("▲", "bg-warning", "Impairment – will discuss with instructor"),
             ("✖", "bg-danger", "Not fit to take part today"),
         ],
+        "employer_checks": pending_employer_checks(match_registers),
+        "match_next": request.get_full_path(),
     })
 
 
@@ -3534,6 +3550,74 @@ def instructor_delegate_new(request, day_pk: int):
         "day": day,
         "back_url": next_url,
     })
+
+
+@login_required
+@require_POST
+def instructor_delegate_match(request):
+    """Confirm or reject a same-name, same-date-of-birth match at another employer."""
+    from .models import Delegate
+    from .services.delegates import delegate_name_key, dismiss_employer_match, merge_delegates
+
+    instr = getattr(request.user, "personnel", None)
+    reg = get_object_or_404(
+        DelegateRegister.objects.select_related(
+            "delegate",
+            "booking_day__booking__business",
+            "booking_day__booking__instructor",
+        ),
+        pk=request.POST.get("register_id"),
+    )
+    fallback = reverse("instructor_booking_detail", kwargs={"pk": reg.booking_day.booking_id})
+    next_url = _safe_next_url(request, fallback)
+    if not instr or not instructor_can_access_day(instr, reg.booking_day):
+        messages.error(request, "You do not have access to this register.")
+        return redirect("instructor_bookings")
+    if not reg.delegate_id:
+        messages.error(request, "This delegate is not linked to a record yet.")
+        return redirect(next_url)
+
+    other = get_object_or_404(Delegate, pk=request.POST.get("other_id"), merged_into__isnull=True)
+    person = reg.delegate.canonical
+    if (
+        delegate_name_key(person.name) != delegate_name_key(other.name)
+        or person.date_of_birth != other.date_of_birth
+    ):
+        messages.error(request, "Those records do not share a name and date of birth.")
+        return redirect(next_url)
+
+    decision = request.POST.get("decision")
+    if decision == "same":
+        older, newer = (
+            (other, person)
+            if (other.created_at, other.pk) <= (person.created_at, person.pk)
+            else (person, other)
+        )
+        kept = merge_delegates(
+            keep=older,
+            absorb=newer,
+            user=request.user,
+            reason="Instructor confirmed this is the same person.",
+            register=reg,
+        )
+        messages.success(
+            request,
+            f"{person.name} is one person. Their courses are now on {kept.public_id}.",
+        )
+    elif decision == "different":
+        dismiss_employer_match(
+            delegate=person,
+            other=other,
+            user=request.user,
+            register=reg,
+        )
+        messages.success(
+            request,
+            f"{person.name} at {reg.booking_day.booking.business.name} will stay separate from {other.public_id}.",
+        )
+    else:
+        messages.error(request, "Choose whether this is the same person.")
+    return redirect(next_url)
 
 @login_required
 def instructor_register_edit(request, pk: int):

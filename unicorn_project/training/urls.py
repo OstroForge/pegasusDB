@@ -91,6 +91,7 @@ urlpatterns = [
     
     # Instructor: delete a delegate row
     path("app/instructor/register/<int:pk>/delete/", instv.instructor_delegate_delete, name="instructor_delegate_delete"),
+    path("app/instructor/delegates/match/", instv.instructor_delegate_match, name="instructor_delegate_match"),
 
     # Instructor: export day's register to PDF
     path("app/instructor/day/<int:pk>/registers/pdf/", instv.instructor_day_registers_pdf, name="instructor_day_registers_pdf"),
@@ -112,6 +113,7 @@ urlpatterns = [
     path("app/admin/exams/<int:pk>/", app_admin.exam_form, name="admin_exam_edit"),
     path("app/admin/exam-images/<str:filename>", app_admin.exam_library_image, name="admin_exam_library_image"),
     path("delegates/search/", views_admin.admin_delegate_search, name="admin_delegate_search"),
+    path("delegates/<int:pk>/", views_admin.admin_delegate_detail, name="admin_delegate_detail"),
     path("app-admin/dashboard/", views_admin.admin_dashboard, name="admin_dashboard"),
     path("app-admin/api/courses-today/", views_admin.api_courses_today, name="api_courses_today"),
     path("app-admin/api/courses-awaiting-closure/", views_admin.api_courses_awaiting_closure, name="api_courses_awaiting_closure"),

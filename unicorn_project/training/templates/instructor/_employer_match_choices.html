@@ -1,0 +1,18 @@
+{% for check in employer_checks %}
+  <div class="border rounded p-3 mb-3 bg-white">
+    <p class="mb-2">
+      <strong>{{ check.name }}</strong>, born {{ check.dob|date:"d/m/Y" }},
+      has registered for <strong>{{ check.this_employer }}</strong>.
+      <strong>{{ check.other_public_id }}</strong> is already on record at
+      <strong>{{ check.other_employer }}</strong> with the same name and date of birth.
+    </p>
+    <form method="post" action="{% url 'instructor_delegate_match' %}" class="d-flex flex-wrap gap-2">
+      {% csrf_token %}
+      <input type="hidden" name="register_id" value="{{ check.register_id }}">
+      <input type="hidden" name="other_id" value="{{ check.other_id }}">
+      <input type="hidden" name="next" value="{{ match_next }}">
+      <button type="submit" name="decision" value="same" class="btn btn-primary btn-sm">Same person</button>
+      <button type="submit" name="decision" value="different" class="btn btn-outline-secondary btn-sm">Different person</button>
+    </form>
+  </div>
+{% endfor %}
