@@ -17,6 +17,34 @@
   Merge two records below when you are sure they are the same person.
 </p>
 
+<form method="post" class="card mb-4">
+  <div class="card-body">
+    <h2 class="h5">Edit this delegate</h2>
+    <p class="text-muted">
+      Change the name or date of birth if this record is wrong, including after a merge.
+      Employer stays with each course, because the same person can move to a new employer.
+    </p>
+    {% csrf_token %}
+    <input type="hidden" name="action" value="update">
+    {% if edit_form.non_field_errors %}
+      <div class="alert alert-danger">{{ edit_form.non_field_errors }}</div>
+    {% endif %}
+    <div class="row g-3">
+      <div class="col-md-4">
+        <label class="form-label" for="{{ edit_form.name.id_for_label }}">Name</label>
+        {{ edit_form.name }}
+        {% if edit_form.name.errors %}<div class="text-danger small">{{ edit_form.name.errors }}</div>{% endif %}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="{{ edit_form.date_of_birth.id_for_label }}">Date of birth</label>
+        {{ edit_form.date_of_birth }}
+        {% if edit_form.date_of_birth.errors %}<div class="text-danger small">{{ edit_form.date_of_birth.errors }}</div>{% endif %}
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary mt-3">Save details</button>
+  </div>
+</form>
+
 {% if courses %}
 <p class="text-muted">{{ courses|length }} course{{ courses|length|pluralize }}.</p>
 <div class="table-responsive mb-4">

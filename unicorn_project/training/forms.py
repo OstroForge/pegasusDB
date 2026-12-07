@@ -18,6 +18,7 @@ from .models import (
     Booking,
     BookingDay,
     Attendance,
+    Delegate,
     DelegateRegister,
     CourseCompetency,
     FeedbackResponse,
@@ -944,6 +945,68 @@ class DelegateRegisterAdminForm(forms.ModelForm):
                 "Please enter both a first name and a surname."
             )
         return title_case_person_name(" ".join(parts))
+
+
+class DelegateAdminForm(forms.ModelForm):
+    """Name and date of birth used to recognise this person."""
+
+    class Meta:
+        model = Delegate
+        fields = ["name", "date_of_birth"]
+        widgets = {
+            "name": forms.TextInput(attrs={"class": "form-control"}),
+            "date_of_birth": forms.DateInput(
+                attrs={"class": "form-control", "type": "date"},
+                format="%Y-%m-%d",
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["date_of_birth"].input_formats = ["%Y-%m-%d"]
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Enter the delegate's name.")
+        return title_case_person_name(name)
+
+    def clean_date_of_birth(self):
+        dob = self.cleaned_data.get("date_of_birth")
+        if not dob:
+            return dob
+        today = timezone.localdate()
+        if dob >= today:
+            raise forms.ValidationError("Date of birth must be before today.")
+        if dob.year < 1900:
+            raise forms.ValidationError("Please check the year entered.")
+        return dob
+
+    def clean(self):
+        cleaned = super().clean()
+        name = cleaned.get("name")
+        dob = cleaned.get("date_of_birth")
+        if not name or not dob:
+            return cleaned
+        from .services.delegates import delegate_name_key
+
+        key = delegate_name_key(name)
+        business_id = self.instance.business_id
+        others = (
+            Delegate.objects.filter(
+                date_of_birth=dob,
+                business_id=business_id,
+                merged_into__isnull=True,
+            )
+            .exclude(pk=self.instance.pk)
+        )
+        for other in others:
+            if delegate_name_key(other.name) == key:
+                raise forms.ValidationError(
+                    f"{other.public_id} already has this name and date of birth for the same employer. "
+                    "Merge the records instead of giving them the same details."
+                )
+        return cleaned
 
 class DelegateRegisterInstructorForm(forms.ModelForm):
     # Keep radios – this guarantees the widget even if Meta changes

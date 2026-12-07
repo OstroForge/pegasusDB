@@ -40,6 +40,7 @@ from .models import (
 
 from .forms import (
     Attendance, BusinessForm, CourseTypeForm, TrainingLocationForm,
+    DelegateAdminForm,
     PersonnelForm, BookingForm, DelegateRegisterAdminForm,CourseCompetencyForm,
     CourseTypeForm, QuestionFormSet, AnswerFormSet, ExamForm, PersonnelProfileForm,
     delivery_personnel_queryset,
@@ -2142,7 +2143,32 @@ def admin_delegate_detail(request, pk):
         pk=pk,
         merged_into__isnull=True,
     )
-    if request.method == "POST" and request.POST.get("action") == "merge":
+    edit_form = DelegateAdminForm(instance=delegate)
+    if request.method == "POST" and request.POST.get("action") == "update":
+        old_name = delegate.name
+        old_dob = delegate.date_of_birth
+        edit_form = DelegateAdminForm(request.POST, instance=delegate)
+        if edit_form.is_valid():
+            from .models import DelegateIdentityEvent
+
+            person = edit_form.save()
+            if person.name != old_name or person.date_of_birth != old_dob:
+                DelegateIdentityEvent.objects.create(
+                    delegate=person,
+                    action=DelegateIdentityEvent.Action.CANONICAL_UPDATED,
+                    reason="Details edited by admin.",
+                    created_by=request.user,
+                    details={
+                        "old_name": old_name,
+                        "new_name": person.name,
+                        "old_date_of_birth": old_dob.isoformat() if old_dob else "",
+                        "new_date_of_birth": person.date_of_birth.isoformat(),
+                    },
+                )
+            messages.success(request, "Delegate details saved.")
+            return redirect("admin_delegate_detail", pk=delegate.pk)
+        messages.error(request, "Please fix the errors below.")
+    elif request.method == "POST" and request.POST.get("action") == "merge":
         other = get_object_or_404(
             Delegate.objects.filter(merged_into__isnull=True),
             pk=request.POST.get("other_id"),
@@ -2217,6 +2243,7 @@ def admin_delegate_detail(request, pk):
         {
             "title": delegate.name,
             "delegate": delegate,
+            "edit_form": edit_form,
             "courses": courses,
             "employer": employer,
             "several_employers": len(employer_ids) > 1,
