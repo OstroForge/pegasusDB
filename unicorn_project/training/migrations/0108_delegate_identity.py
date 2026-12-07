@@ -1,6 +1,46 @@
 from django.db import migrations, models
 
 
+def _column_names(schema_editor, table):
+    with schema_editor.connection.cursor() as cursor:
+        return {
+            column.name
+            for column in schema_editor.connection.introspection.get_table_description(cursor, table)
+        }
+
+
+def ensure_delegate_schema(apps, schema_editor):
+    """
+    Create the delegate tables on a database that has never had them.
+    The first version of this migration only added a column, which fails
+    when training_delegate does not already exist.
+    """
+    Delegate = apps.get_model("training", "Delegate")
+    Event = apps.get_model("training", "DelegateIdentityEvent")
+    Register = apps.get_model("training", "DelegateRegister")
+    tables = set(schema_editor.connection.introspection.table_names())
+
+    if Delegate._meta.db_table not in tables:
+        schema_editor.create_model(Delegate)
+    else:
+        existing = _column_names(schema_editor, Delegate._meta.db_table)
+        for field in Delegate._meta.local_fields:
+            if field.column not in existing:
+                schema_editor.add_field(Delegate, field)
+
+    tables = set(schema_editor.connection.introspection.table_names())
+    if Event._meta.db_table not in tables:
+        schema_editor.create_model(Event)
+    else:
+        existing = _column_names(schema_editor, Event._meta.db_table)
+        for field in Event._meta.local_fields:
+            if field.column not in existing:
+                schema_editor.add_field(Event, field)
+
+    if "delegate_id" not in _column_names(schema_editor, Register._meta.db_table):
+        schema_editor.add_field(Register, Register._meta.get_field("delegate"))
+
+
 def link_by_name_dob_employer(apps, schema_editor):
     Delegate = apps.get_model("training", "Delegate")
     Register = apps.get_model("training", "DelegateRegister")
@@ -43,7 +83,7 @@ def link_by_name_dob_employer(apps, schema_editor):
             if reg.delegate_id != chosen.pk:
                 reg.delegate_id = chosen.pk
                 reg.save(update_fields=["delegate"])
-        if old_ids:
+        if old_ids and "delegate_id" in _column_names(schema_editor, "training_examattempt"):
             with schema_editor.connection.cursor() as cursor:
                 for old_id in old_ids:
                     cursor.execute(
@@ -104,12 +144,8 @@ class Migration(migrations.Migration):
                     field=models.ForeignKey(blank=True, null=True, on_delete=models.deletion.SET_NULL, related_name="registers", to="training.delegate"),
                 ),
             ],
-            database_operations=[
-                migrations.RunSQL(
-                    sql="ALTER TABLE training_delegate ADD COLUMN business_id char(32) NULL;",
-                    reverse_sql="ALTER TABLE training_delegate DROP COLUMN business_id;",
-                ),
-            ],
+            database_operations=[],
         ),
+        migrations.RunPython(ensure_delegate_schema, migrations.RunPython.noop),
         migrations.RunPython(link_by_name_dob_employer, migrations.RunPython.noop),
     ]
